@@ -47,18 +47,19 @@ class QuickSearch {
 
 		jList.find(".searchMatched, .searchDiscarded").removeClass("searchMatched searchDiscarded");
 
-		// Show/hide matches
+		// Reset
 		var rawSearch = Std.string(jSearch.val());
+		if( rawSearch.length<=0 ) {
+			jClear.hide();
+			onSearch(rawSearch);
+			return;
+		}
+		jClear.show();
+
+		// Show/hide matches (don't read layout in here, eg. ":visible": it forces a reflow per item)
 		jList.find("li:not(.subList)").each( (i,e)->{
 			var jLi = new J(e);
 			var jSubListParent = jLi.closest(".subList");
-
-			// Reset
-			if( rawSearch.length<=0 ) {
-				jClear.hide();
-				return;
-			}
-			jClear.show();
 
 			// Always hide collapsers
 			if( jLi.hasClass("collapser") ) {
@@ -67,17 +68,20 @@ class QuickSearch {
 			}
 
 			// Show/hide elements
-			if( JsTools.searchStringMatches(jSearch.val(), jLi.text(), softMatching) ) {
+			if( JsTools.searchStringMatches(rawSearch, jLi.text(), softMatching) ) {
 				jLi.addClass("searchMatched");
 				jSubListParent.addClass("searchMatched");
 			}
 			else
 				jLi.addClass("searchDiscarded");
-
-			// Check for empty sub lists
-			if( jSubListParent.length>0 && jSubListParent.has("li:visible").length==0 )
-				jSubListParent.addClass("searchDiscarded");
 		});
+
+		// Check for empty sub lists
+		jList.find(".subList")
+			.has("li")
+			.not(":has(li.searchMatched)")
+			.addClass("searchDiscarded");
+
 		onSearch(rawSearch);
 	}
 
