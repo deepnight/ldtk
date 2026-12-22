@@ -624,8 +624,11 @@ class Editor extends Page {
 					curTool.popInPalette();
 				else if( specialTool!=null )
 					clearSpecialTool();
-				else if( ui.Modal.hasAnyOpen() )
-					ui.Modal.closeLatest();
+				else if( ui.Modal.hasAnyOpen() ) {
+					// The world panel closes on ESC too (leaving world mode), unless disabled in settings
+					if( settings.v.escExitsWorldMode || !Std.isOfType(ui.Modal.getLatestOpen(), ui.modal.panel.WorldPanel) )
+						ui.Modal.closeLatest();
+				}
 				else if( selectionTool.any() )
 					selectionTool.clear();
 
@@ -740,9 +743,13 @@ class Editor extends Page {
 				if( ui.Modal.hasAnyOpen() )
 					N.error("Cannot run commands for now");
 				else {
-					var manualCmds = project.customCommands.filter( c->c.when==Manual );
-					if( manualCmds.length==0 )
-						ui.Notification.warning("The project has no custom command. You can add one in the Project Settings panel (press P)");
+					var manualCmds = project.getCustomCommmands(Manual);
+					if( manualCmds.length==0 ) {
+						if( project.customCommands.filter( c->c.when==Manual ).length>0 )
+							ui.Notification.warning("The project has no custom command for this OS. You can check commands OS restrictions in the Project Settings panel (press P)");
+						else
+							ui.Notification.warning("The project has no custom command. You can add one in the Project Settings panel (press P)");
+					}
 					else {
 						if( manualCmds.length==1 )
 							ui.modal.dialog.CommandRunner.runSingleCommand(project, manualCmds[0]);
@@ -1369,7 +1376,7 @@ class Editor extends Page {
 	}
 
 
-	public function selectLevel(l:data.Level, fitView=false) {
+	public function selectLevel(l:data.Level, fitView=false, ?selection:Array<data.Level>) {
 		if( curTool.isRunning() )
 			curTool.stopUsing(getMouse());
 
@@ -1380,6 +1387,7 @@ class Editor extends Page {
 			worldRender.invalidateLevelRender(curLevel);
 
 		curLevelId = l.uid;
+		worldTool.setLevelSelection(worldMode && selection!=null ? selection : [l]);
 		ge.emit( LevelSelected(l) );
 		ge.emit( ViewportChanged(true) );
 		saveLastProjectInfos();
@@ -1434,6 +1442,7 @@ class Editor extends Page {
 			return;
 
 		curWorldDepth = depth;
+		worldTool.resetLevelSelection();
 		ge.emit( WorldDepthSelected(curWorldDepth) );
 	}
 
@@ -1710,7 +1719,8 @@ class Editor extends Page {
 			jFloatingOptions.css("margin-left", m+"px");
 		}
 
-		camera.onWorldModeChange(worldMode, usedMouseWheel);
+		if( settings.v.cameraResetOnWorldModeChange )
+			camera.onWorldModeChange(worldMode, usedMouseWheel);
 	}
 
 	public function setGrid(v:Bool, notify=true) {
@@ -1991,7 +2001,7 @@ class Editor extends Page {
 	inline function shouldLogEvent(e:GlobalEvent) {
 		return switch(e) {
 			case ViewportChanged(_): false;
-			case WorldLevelMoved(_): false;
+			case WorldLevelsMoved(_): false;
 			// case LayerInstanceChangedGlobally(_): false;
 			case WorldMode(_): false;
 			case GridChanged(_): false;
@@ -2021,7 +2031,7 @@ class Editor extends Page {
 				case LevelResized(l): extra = l.uid;
 				case LevelRestoredFromHistory(l):
 				case LevelJsonCacheInvalidated(l):
-				case WorldLevelMoved(l,isFinal, _): if( isFinal ) extra = l.uid;
+				case WorldLevelsMoved(levels,isFinal, _): if( isFinal ) extra = levels.map(l->l.uid);
 				case WorldSettingsChanged:
 				case LayerDefAdded:
 				case LayerDefConverted:
@@ -2107,22 +2117,16 @@ class Editor extends Page {
 			case LevelResized(level): invalidateLevelCache(level);
 			case LevelRestoredFromHistory(level): invalidateLevelCache(level);
 			case LevelJsonCacheInvalidated(level):
-			case WorldLevelMoved(level,isFinal, oldNeig):
+			case WorldLevelsMoved(levels,isFinal, oldNeig):
 				if( isFinal ) {
-					var newNeig = level.getNeighboursIids();
-
-					// Invalidate old neighbours
-					for(iid in oldNeig)
-						invalidateLevelCache( project.getLevelAnywhere(iid) );
-
-					// Invalidate new neighbours
-					for(iid in newNeig)
-						invalidateLevelCache( project.getLevelAnywhere(iid) );
-
-					switch curWorld.worldLayout {
-						case Free, GridVania: invalidateLevelCache(level);
-						case LinearHorizontal, LinearVertical: invalidateLevelCache(level);
+					var affected = [for( iid in oldNeig ) iid => true];
+					for( level in levels ) {
+						affected.set(level.iid, true);
+						for( iid in level.getNeighboursIids() )
+							affected.set(iid, true);
 					}
+					for( iid in affected.keys() )
+						invalidateLevelCache(project.getLevelAnywhere(iid));
 				}
 
 			case WorldSettingsChanged: invalidateAllLevelsCache();
@@ -2248,6 +2252,7 @@ class Editor extends Page {
 			case WorldMode(active):
 				if( !active && curWorldDepth!=curLevel.worldDepth )
 					selectWorldDepth(curLevel.worldDepth);
+				worldTool.resetLevelSelection();
 				updateWorldDepthsUI();
 
 			case WorldDepthSelected(worldDepth):
@@ -2356,8 +2361,11 @@ class Editor extends Page {
 				Tool.clearSelectionMemory();
 				clearSpecialTool();
 				updateTool();
+				worldTool.resetLevelSelection();
 
 			case LevelSettingsChanged(l):
+				if( l.worldDepth!=curWorldDepth && worldTool.selectedLevels.contains(l) )
+					worldTool.resetLevelSelection();
 				updateGuide();
 				updateWorldDepthsUI();
 
@@ -2365,10 +2373,12 @@ class Editor extends Page {
 			case LevelAdded(l):
 
 			case LevelRemoved(l):
+				if( worldTool.selectedLevels.remove(l) )
+					worldRender.updateCurrentHighlight();
 
 			case LevelResized(l):
 
-			case WorldLevelMoved(l, isFinal, _):
+			case WorldLevelsMoved(_):
 
 			case LevelSelected(l):
 				updateWorldDepthsUI();
@@ -2383,6 +2393,7 @@ class Editor extends Page {
 				l.invalidateCachedError();
 
 			case LayerInstancesRestoredFromHistory(_), LevelRestoredFromHistory(_):
+				worldTool.resetLevelSelection();
 				selectionTool.clear();
 				clearSpecialTool();
 				updateAppBg();
@@ -2456,6 +2467,7 @@ class Editor extends Page {
 
 			case WorldSelected(_):
 				updateWorldList();
+				worldTool.setLevelSelection([]);
 				// NOTE: a LevelSelected event always happens right after this one
 
 			case WorldCreated(_):

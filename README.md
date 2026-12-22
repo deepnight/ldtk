@@ -13,6 +13,12 @@ Links: [Official website](https://ldtk.io/) | [Haxe API (on GitHub)](https://git
 
 Visit [LDtk.io](https://ldtk.io) to get latest version.
 
+# Fork compatibility
+
+This fork reads OS restrictions from older projects and preserves command order. It saves unrestricted commands in the standard `customCommands` array. It saves OS-specific commands in an optional root array named `osRestrictedCommands`, with each command's original zero-based index, trigger, command text and OS.
+
+Upstream LDtk ignores that array and may discard it on save. Use this fork to edit projects that need OS-specific commands.
+
 # Building from source
 
 ## Requirements
@@ -50,6 +56,10 @@ haxe renderer.debug.hxml
 ```
 
 This should create `app/assets/js/renderer.js`.
+
+## Testing this fork
+
+Run `node tests/run-fork-tests.cjs` from the repository root after installing the dependencies. The tests compile a temporary renderer build and run without opening Electron.
 
 ## Compiling another branch
 

@@ -46,7 +46,7 @@ class Project {
 	public var backupRelPath : Null<String>;
 	public var identifierStyle : ldtk.Json.IdentifierStyle = Capitalize;
 	public var tutorialDesc : Null<String>;
-	public var customCommands : Array<ldtk.Json.CustomCommand> = [];
+	public var customCommands : Array<data.DataTypes.CustomCommand> = [];
 
 	var quickLevelAccessUid : Map<Int, Level> = new Map();
 	var quickLevelAccessIid : Map<String, Level> = new Map();
@@ -307,12 +307,20 @@ class Project {
 		p.backupRelPath = json.backupRelPath;
 		p.pngFilePattern = json.pngFilePattern;
 		p.tutorialDesc = JsonTools.unescapeString(json.tutorialDesc);
-		p.customCommands = JsonTools.readArray(json.customCommands, []).map( (cmdJson:ldtk.Json.CustomCommand)->{
+		// Older fork files stored the restriction directly on each command.
+		function readCommand(cmd:Dynamic) : data.DataTypes.CustomCommand {
 			return {
-				command: JsonTools.unescapeString(cmdJson.command),
-				when: JsonTools.readEnum(ldtk.Json.CustomCommandTrigger, cmdJson.when, false, Manual),
+				command: JsonTools.unescapeString(cmd.command),
+				when: JsonTools.readEnum(ldtk.Json.CustomCommandTrigger, cmd.when, false, Manual),
+				os: cmd.os==null ? All : JsonTools.readEnum(data.DataTypes.CustomCommandOs, cmd.os, false),
 			}
-		});
+		}
+		p.customCommands = JsonTools.readArray(json.customCommands, []).map(readCommand);
+		for( cmd in JsonTools.readArray((cast json).osRestrictedCommands, []) ) {
+			if( cmd.os==null )
+				throw "Missing OS on restricted command";
+			p.customCommands.insert(cmd.index, readCommand(cmd));
+		}
 
 		p.levelNamePattern = JsonTools.readString(json.levelNamePattern, Project.DEFAULT_LEVEL_NAME_PATTERN );
 		if( p.levelNamePattern=="Level_%idx" )
@@ -663,10 +671,7 @@ class Project {
 			backupRelPath: backupRelPath,
 			levelNamePattern: levelNamePattern,
 			tutorialDesc : JsonTools.escapeString(tutorialDesc),
-			customCommands: customCommands.map(cmd->{
-				command: JsonTools.escapeString(cmd.command),
-				when: JsonTools.writeEnum(cmd.when, false),
-			}),
+			customCommands: [],
 
 			flags: {
 				var all = [];
@@ -695,6 +700,20 @@ class Project {
 			// 	jsonToc;
 			// },
 		}
+
+		// The schema allows extensions at the root only. Keep restricted commands
+		// out of the standard list so other editors cannot run them unconditionally.
+		var restricted = [];
+		for( index => cmd in customCommands ) {
+			var command = JsonTools.escapeString(cmd.command);
+			var when = JsonTools.writeEnum(cmd.when, false);
+			if( cmd.os==All || cmd.os==null )
+				json.customCommands.push({ command:command, when:when });
+			else
+				restricted.push({ index:index, command:command, when:when, os:JsonTools.writeEnum(cmd.os, false) });
+		}
+		if( restricted.length>0 )
+			Reflect.setField(json, "osRestrictedCommands", restricted);
 
 		return json;
 	}
@@ -1339,7 +1358,16 @@ class Project {
 	}
 
 	public function getCustomCommmands(when:ldtk.Json.CustomCommandTrigger) {
-		return customCommands.filter( cmd->cmd.when==when );
+		return customCommands.filter( cmd->cmd.when==when && commandMatchesHostOs(cmd) );
+	}
+
+	public static function commandMatchesHostOs(cmd:data.DataTypes.CustomCommand) {
+		return switch cmd.os {
+			case null, All: true;
+			case Windows: App.isWindows();
+			case Mac: App.isMac();
+			case Linux: App.isLinux();
+		}
 	}
 
 
