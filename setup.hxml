@@ -1,28 +1,28 @@
---cmd haxelib install ase --always
+--cmd haxelib install ase 2.1.1 --always
 
 --next
---cmd haxelib install uuid --always
+--cmd haxelib install uuid 2.4.1 --always
 
 --next
---cmd haxelib install format --always
+--cmd haxelib install format 3.8.0 --always
 
 --next
---cmd haxelib git castle https://github.com/deepnight/castle --always
+--cmd haxelib git castle https://github.com/deepnight/castle 261c8db1f47279f50444737cff368486244bdf7b --always
 
 --next
---cmd haxelib git heaps https://github.com/deepnight/heaps.git --always
+--cmd haxelib git heaps https://github.com/deepnight/heaps.git e5a3d382ac8965cd8ffc7ae3bbca0ac3ec1a563c --always
 
 --next
---cmd haxelib git hxnodejs https://github.com/HaxeFoundation/hxnodejs.git --always
+--cmd haxelib git hxnodejs https://github.com/HaxeFoundation/hxnodejs.git f88685a70b2e4f03dbe0a824ce90ea8b56b27753 --always
 
 --next
---cmd haxelib git electron https://github.com/deepnight/hxelectron.git --always
+--cmd haxelib git electron https://github.com/deepnight/hxelectron.git e39a3623fa68382139a53cbf347d657d51c31b67 --always
 
 --next
---cmd haxelib git heaps-aseprite https://github.com/AustinEast/heaps-aseprite.git --always
+--cmd haxelib git heaps-aseprite https://github.com/AustinEast/heaps-aseprite.git 09a0b4fc7257741b16e97dddde7d2f41509383e0 --always
 
 --next
---cmd haxelib git deepnightLibs https://github.com/deepnight/deepnightLibs.git --always
+--cmd haxelib git deepnightLibs https://github.com/deepnight/deepnightLibs.git 25642bb5d262e2db3aeccbfadb4b06a5b98128a1 --always
 
 --next
---cmd haxelib git ldtk-haxe-api https://github.com/deepnight/ldtk-haxe-api.git --always
+--cmd haxelib git ldtk-haxe-api https://github.com/deepnight/ldtk-haxe-api.git 22d7ee209b7a9f5775d53407253ec9432fc588db --always

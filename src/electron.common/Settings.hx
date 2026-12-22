@@ -14,7 +14,7 @@ typedef AppSettings = {
 	var showDetails : Bool;
 	var useBestGPU : Bool;
 	var startFullScreen: Bool;
-	var autoInstallUpdates : Bool;
+	var checkLocalBuilds : Bool;
 	var colorBlind : Bool;
 	var blurMask : Bool;
 	var navigationKeys : NavigationKeys;
@@ -101,7 +101,7 @@ class Settings {
 			showDetails: true,
 			useBestGPU: true,
 			startFullScreen: false,
-			autoInstallUpdates: true,
+			checkLocalBuilds: true,
 			colorBlind: false,
 			blurMask: true,
 			navigationKeys: null,

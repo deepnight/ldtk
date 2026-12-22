@@ -1,42 +1,37 @@
 {
-	"name": "ldtk",
+	"name": "ldtk-fork",
 	"version": "1.5.3",
 	"main": "assets/main.js",
-	"productName": "LDtk",
+	"productName": "LDtk Fork",
 	"author": "Sebastien Benard",
 	"description": "2D level editor",
 	"scripts": {
 		"start": "electron .",
 		"compile": "cd ..  &&  haxe main.hxml  &&  haxe renderer.hxml",
 		"doc": "cd ..  &&  haxe doc.hxml",
-		"pack-prepare": "npm run doc  &&  npm run compile",
-		"pack-test": "npm run pack-prepare  &&  electron-builder build --win --dir --publish never",
-		"pack-win": "npm run pack-prepare  &&  electron-builder build --win --x64 --ia32",
-		"pack-macos": "npm run pack-prepare  &&  electron-builder build --mac --universal --publish never",
-		"pack-linux-x86": "npm run pack-prepare  &&  electron-builder build --linux --publish never",
-		"pack-linux-arm64": "npm run pack-prepare  &&  electron-builder build --linux --arm64 --publish never",
-		"publish-github": "npm run pack-win -- --publish always",
-		"publish-itchio": "npm run pack-win  &&  butler push \"redist/LDtk %npm_package_version% installer.exe\" deepnight/ldtk:win --userversion-file ../lastBuildVersion.txt",
 		"quicktype": "npm i -g quicktype  &&  npm run qt-cs  &&  npm run qt-js  &&  npm run qt-py  &&  npm run qt-rs  &&  npm run qt-go  &&  npm run qt-cpp",
 		"qt-cs": "quicktype -s schema ../docs/JSON_SCHEMA.json -o ../docs/quicktype/LdtkJson.cs --namespace ldtk --any-type dynamic",
 		"qt-js": "quicktype -s schema ../docs/JSON_SCHEMA.json -o ../docs/quicktype/LdtkJson.js",
 		"qt-py": "quicktype -s schema ../docs/JSON_SCHEMA.json -o ../docs/quicktype/LdtkJson.py",
 		"qt-rs": "quicktype -s schema ../docs/JSON_SCHEMA.json -o ../docs/quicktype/LdtkJson.rs --derive-clone --derive-debug --visibility public",
 		"qt-go": "quicktype -s schema ../docs/JSON_SCHEMA.json -o ../docs/quicktype/LdtkJson.go",
-		"qt-cpp": "quicktype -s schema ../docs/JSON_SCHEMA.json -o ../docs/quicktype/LdtkJson.cpp"
+		"qt-cpp": "quicktype -s schema ../docs/JSON_SCHEMA.json -o ../docs/quicktype/LdtkJson.cpp",
+		"build:local": "flock . node ../scripts/build.cjs",
+		"build:all": "flock . node ../scripts/build.cjs --all",
+		"install:local": "bash ../scripts/install-local.sh",
+		"test": "cd .. && node --test tests/local-build.test.cjs && node tests/run-fork-tests.cjs"
 	},
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/deepnight/ldtk.git"
+		"url": "https://github.com/kiberptah/ldtk.git"
 	},
 	"dependencies": {
-		"codemirror": "^5.64.0",
-		"electron-updater": "^5.3.0",
-		"simple-color-picker": "^1.0.5",
-		"sortablejs": "^1.15.0"
+		"codemirror": "5.65.21",
+		"simple-color-picker": "1.0.5",
+		"sortablejs": "1.15.7"
 	},
 	"devDependencies": {
-		"electron": "^24.1.2",
-		"electron-builder": "^23.6.0"
+		"electron": "24.8.8",
+		"electron-builder": "23.6.0"
 	}
 }

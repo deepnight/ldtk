@@ -32,15 +32,15 @@ class ElectronMain {
 
 
 	static function initIpcBindings() {
+		js.Syntax.code('require("./fork-updates.cjs").register()');
+
 		// *** invoke/handle *****************************************************
 
 		IpcMain.handle("appReady", function(ev) {
 			// Window close button
 			mainWindow.on('close', function(ev) {
-				if( !dn.js.ElectronUpdater.isIntalling ) {
-					ev.preventDefault();
-					mainWindow.webContents.send("onWinClose");
-				}
+				ev.preventDefault();
+				mainWindow.webContents.send("onWinClose");
 			});
 			// Window move
 			mainWindow.on('move', function(ev) {
@@ -96,7 +96,7 @@ class ElectronMain {
 			webPreferences: { nodeIntegration:true, contextIsolation:false },
 			fullscreenable: true,
 			show: false,
-			title: "LDtk",
+			title: "LDtk Fork",
 			icon: __dirname+"/appIcon.png",
 			backgroundColor: '#1e2229'
 		});
@@ -141,7 +141,6 @@ class ElectronMain {
 
 		// Misc bindings
 		dn.js.ElectronDialogs.initMain(mainWindow);
-		dn.js.ElectronUpdater.initMain(mainWindow);
 	}
 
 

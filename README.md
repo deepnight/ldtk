@@ -4,14 +4,42 @@
 
 Links: [Official website](https://ldtk.io/) | [Haxe API (on GitHub)](https://github.com/deepnight/ldtk-haxe-api)
 
-[![GitHub Repo stars](https://img.shields.io/github/stars/deepnight/ldtk?color=%23dca&label=%E2%AD%90)](https://github.com/deepnight/ldtk)
-[![GitHub All Releases](https://img.shields.io/github/downloads/deepnight/ldtk/total?color=%2389b&label=Downloads)](https://github.com/deepnight/ldtk/releases/latest)
-[![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/deepnight/ldtk/test-windows.yml?label=LDtk%20build)](https://github.com/deepnight/ldtk/actions/workflows/test-windows.yml)
-[![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/deepnight/ldtk-haxe-api/unitTests.yml?label=Unit%20tests)](https://github.com/deepnight/ldtk-haxe-api/actions/workflows/unitTests.yml)
+# LDtk Fork
 
-# Getting LDtk latest version
+On a configured Linux machine, open **LDtk Fork** from the applications menu. A local service tests and packages changes in the installed checkout. When a build is ready, click **Update and restart**. If the current project needs saving, confirm the save or cancel to keep working. The new editor reopens the project.
 
-Visit [LDtk.io](https://ldtk.io) to get latest version.
+In **Application settings**, you can find a manual update check and a **Local update notifications** toggle. Closing the banner dismisses that build for this session. Updates come from this computer. The editor never downloads upstream releases.
+
+## Set up a Linux machine
+
+Use a trusted checkout of `master` with Haxe 4.3.7, Haxelib, Node.js 22 or later, npm, Git, zip, flock, systemd user services and AppImage support. From the repository root, run these commands once.
+
+```sh
+haxe setup.hxml
+npm --prefix app ci
+npm --prefix app run install:local
+```
+
+The installer adds a per-user desktop entry and enables `ldtk-fork-build.timer`. It copies any existing LDtk preferences into a separate LDtk Fork profile only when no fork preferences exist. Run the installer again if you move the checkout.
+
+- Every 30 seconds while logged in, the service checks the local `master` working tree, including new and uncommitted source files. It does no Git synchronization. Changes in other branches or worktrees need to reach this checkout first.
+- After at least 30 seconds without another change, the service tests and compiles a snapshot in a temporary directory. It discards superseded builds. Failed builds leave the launcher untouched and retry after ten minutes or sooner when the source changes.
+- After ten quiet minutes it also builds portable packages for other machines locally. The first build for each target downloads its Electron runtime. Find the latest packages for Linux x64 and ARM64, Windows x64, and Intel and Apple silicon Macs in `app/redist/packages/`. The Windows and Mac archives are unsigned. The Mac archives are also unnotarized.
+- Each package has a content ID. The LDtk version still identifies the project format. New commits with identical build inputs, generated files and unrelated documentation edits do not trigger packaging.
+
+The launcher lives at `~/.local/share/ldtk-fork/LDtk-Fork.AppImage` by default. The first install selects the initial build. Later switches happen only on request, after a checksum check. For recovery, launch `LDtk-Fork-previous.AppImage` from that same directory. The builder retains the active, previous and pending builds.
+
+| Task | Command from the repository root |
+| --- | --- |
+| Prepare a Linux update immediately | `npm --prefix app run build:local` |
+| Prepare all platforms immediately | `npm --prefix app run build:all` |
+| Read build logs | `journalctl --user -u ldtk-fork-build.service -n 80` |
+| Stop automatic builds | `systemctl --user disable --now ldtk-fork-build.timer` |
+| Resume automatic builds | `systemctl --user enable --now ldtk-fork-build.timer` |
+
+## Optional GitHub build
+
+If local packaging is unavailable and you have Actions minutes, open [Build LDtk Fork on demand](https://github.com/kiberptah/ldtk/actions/workflows/build.yml), choose **Run workflow**, select a branch and one target, and download the artifact from the completed run. Linux downloads may need their executable permission restored. This workflow runs only on manual dispatch, has a 20-minute timeout and keeps the artifact for seven days. It never publishes a release. No automated fallback spends Actions minutes.
 
 # Fork compatibility
 
@@ -36,7 +64,7 @@ Upstream LDtk ignores that array and may discard it on save. Use this fork to ed
  - Install Electron locally and other dependencies through NPM (**IMPORTANT**: you need to be in the `app` dir):
  ```
  cd app
- npm i
+ npm ci
  ```
 
 ## Compiling *master* branch
@@ -59,7 +87,7 @@ This should create `app/assets/js/renderer.js`.
 
 ## Testing this fork
 
-Run `node tests/run-fork-tests.cjs` from the repository root after installing the dependencies. The tests compile a temporary renderer build and run without opening Electron.
+Run `npm --prefix app test` from the repository root to check the local updater and the editor without opening Electron.
 
 ## Compiling another branch
 

@@ -30,7 +30,9 @@ class App extends dn.Process {
 	public var clipboard : data.Clipboard;
 
 	var requestedCpuEndTime = 0.;
-	public var pendingUpdate : Null<{ ver:String, github:Bool }>;
+	public static inline final BUILD_ID = MacroTools.getForkBuild();
+	public var pendingUpdate(default,null) : Null<String>;
+	var dismissedBuild : Null<String>;
 
 	public var keyBindings : Array<KeyBinding> = [];
 	var debugFlags : Map<DebugFlag,Bool> = new Map();
@@ -51,7 +53,7 @@ class App extends dn.Process {
 		#if debug
 		// LOG.printOnAdd = true;
 		#end
-		LOG.add("BOOT","App started");
+		LOG.add("BOOT","LDtk Fork started, build "+BUILD_ID);
 		LOG.add("BOOT","Version: "+Const.getAppVersionStr()+" (build "+Const.getAppBuildId()+")");
 		LOG.add("BOOT","ExePath: "+JsTools.getExeDir());
 		LOG.add("BOOT","Assets: "+JsTools.getAssetsDir());
@@ -139,8 +141,13 @@ class App extends dn.Process {
 		settings.save();
 		LOG.add("BOOT","AppZoomFactor: "+settings.getAppZoomFactor());
 
-		// Auto updater
-		initAutoUpdater();
+		if( isLinux() ) {
+			checkForUpdate();
+			js.Browser.window.setInterval(()->{
+				if( settings.v.checkLocalBuilds )
+					checkForUpdate();
+			}, 30000);
+		}
 
 		// Start
 		delayer.addS( ()->{
@@ -302,131 +309,91 @@ class App extends dn.Process {
 		return null;
 	}
 
-	function initAutoUpdater() {
-		// Init
-		dn.js.ElectronUpdater.initRenderer();
-		dn.js.ElectronUpdater.onUpdateCheckStart = function() {
-			miniNotif("Looking for update...");
-			LOG.add("update", "Looking for update");
-		}
-		dn.js.ElectronUpdater.onUpdateFound = function(info) {
-			LOG.add("update", "Found update: "+info.version+" ("+info.releaseDate+")");
-			if( !settings.v.autoInstallUpdates ) {
-				pendingUpdate = { ver:info.version, github:true }
-				miniNotif('Found update ${info.version}!');
-				showUpdateButton(info.version, "download", "Download update", false, ()->{
-					N.success('Downloading update ${info.version}...');
-					dn.js.ElectronUpdater.download();
-				});
-			}
-		}
-		dn.js.ElectronUpdater.onUpdateNotFound = function() miniNotif('App is up-to-date.');
-		dn.js.ElectronUpdater.onError = function(err) {
-			var errStr = err==null ? null : Std.string(err);
-			LOG.add("update", "ERROR: couldn't check for updates. Returned: "+errStr);
-			if( errStr.length>40 )
-				errStr = errStr.substr(0,40) + "[...]";
-			checkManualUpdate();
-		}
-		dn.js.ElectronUpdater.onUpdateDownloadProgress = (cur,total)->{
-			miniNotif('Downloading update: ${Std.int(100*cur/total)}%', true);
-		}
-		dn.js.ElectronUpdater.onUpdateDownloaded = function(info) {
-			LOG.add("update", "Update downloaded: "+info.version);
-			miniNotif('Update ${info.version} ready!');
-			function _install() {
-				LOG.general("Installing update");
-
-				loadPage( ()->new page.Updating() );
-				delayer.addS(function() {
-					IpcRenderer.invoke("quitAndInstall");
-				}, 1);
-			}
-			if( settings.v.autoInstallUpdates )
-				showUpdateButton(info.version, "appUpdate", "Install update", _install);
-			else {
-				N.success('Update ${info.version} downloaded.');
-				showUpdateButton(info.version, "appUpdate", "Proceed to install", true, false, _install);
-			}
-		}
-
-		// Check now
-		checkForUpdate();
-	}
-
-	public function checkForUpdate() {
-		jBody.find("#updateInstall").empty().hide();
-
-		if( App.isWindows() ) {
-			// Windows
-			miniNotif("Checking for update...", true);
-			if( settings.v.autoInstallUpdates )
-				dn.js.ElectronUpdater.checkAndInstall();
-			else
-				dn.js.ElectronUpdater.checkOnly();
-		}
-		else {
-			// Mac & Linux
-			checkManualUpdate();
-		}
-	}
-
-	function checkManualUpdate() {
-		miniNotif("Checking for update (GitHub)...", true);
-		LOG.add("update", "Fetching latest version from GitHub...");
-		dn.js.ElectronUpdater.fetchLatestGitHubReleaseVersion("deepnight","ldtk", (latest)->{
-			if( latest!=null )
-				LOG.add("update", "Found "+latest.full);
-
-			if( latest==null ) {
-				LOG.error("Failed to fetch latest version from GitHub");
-				miniNotif("Couldn't retrieve latest version number from GitHub!", false);
-			}
-			else if( Version.greater(latest.full, Const.getAppVersionStr(true), false ) ) {
-				LOG.add("update", "Update available: "+latest);
-				pendingUpdate = { ver:latest.full, github:false }
-
-				showUpdateButton(latest.full, "world", "Update available", false, ()->{
-					electron.Shell.openExternal(Const.DOWNLOAD_URL);
-				});
-			}
-			else {
-				LOG.add("update", "No new update.");
-				miniNotif('App is up-to-date.');
-			}
-		});
-	}
-
-
-	function showUpdateButton(version:String, icon:String, label:String, checkUnsaved=true, allowCancel=true, proceed:Void->Void) {
+	public function checkForUpdate(manual=false) {
 		var jWrapper = jBody.find("#updateInstall");
-		jWrapper.empty().show();
-
-		// Install
-		var jButton = new J('<button class="proceed"/>').appendTo(jWrapper);
-		jButton.append('<span class="icon $icon"/>');
-		jButton.append('<strong>$label</strong>');
-		jButton.append('<em>Version $version</em>');
-		jButton.click(function(_) {
+		if( !manual && !settings.v.checkLocalBuilds ) {
+			pendingUpdate = null;
 			jWrapper.hide();
+			return;
+		}
 
-			if( Editor.exists() && Editor.ME.needSaving && checkUnsaved )
-				new ui.modal.dialog.UnsavedChanges(proceed, ()->jWrapper.show());
-			else if( !ui.modal.Progress.hasAny() )
-				proceed();
-		});
+		IpcRenderer.invoke("checkLocalBuild").then(function(info:Dynamic) {
+			if( !manual && !settings.v.checkLocalBuilds )
+				return;
+			if( manual )
+				dismissedBuild = null;
+			var id : String = info.id;
+			if( id==null || id==BUILD_ID || id==dismissedBuild ) {
+				pendingUpdate = null;
+				jWrapper.hide();
+				if( manual )
+					switch info.phase {
+						case "failed": N.warning("The last local build failed. See the LDtk Fork build log.");
+						case "waiting", "building": miniNotif("A local update is being prepared.", 2);
+						case "ready" if( id==BUILD_ID ): N.success("You're running the latest local build.");
+						case _: N.warning("No local build is ready yet.");
+					}
+				return;
+			}
 
-		// Ignore
-		if( allowCancel && !settings.v.autoInstallUpdates ) {
-			var jIgnore = new J('<button class="skip gray"/>');
-			jIgnore.appendTo(jWrapper);
-			jIgnore.append('<span class="icon close"/>');
-			jIgnore.click( _->{
+			if( id==pendingUpdate && !manual )
+				return;
+			pendingUpdate = id;
+			LOG.add("update", "Local build ready: "+id);
+			jWrapper.empty().show();
+			var jButton = new J('<button class="proceed"/>').appendTo(jWrapper);
+			jButton.append('<span class="icon appUpdate"/><strong>Update and restart</strong>');
+			new J("<em/>").text("Build "+id).appendTo(jButton);
+			jButton.click(_->installUpdate());
+			new J('<button class="skip gray"><span class="icon close"/></button>').appendTo(jWrapper).click(_->{
+				dismissedBuild = id;
+				pendingUpdate = null;
 				jWrapper.hide();
 			});
-		}
+		}, function(error) {
+			pendingUpdate = null;
+			jWrapper.hide();
+			if( manual )
+				N.warning("Could not read the local build. Check the LDtk Fork build log.");
+		});
 	}
 
+	public function installUpdate() {
+		var id = pendingUpdate;
+		if( id==null || isLocked() || ui.modal.Progress.hasAny() )
+			return;
+
+		function restart() {
+			// onSave also calls its callback on failure.
+			if( editorNeedSaving() || isLocked() || ui.modal.Progress.hasAny() )
+				return;
+			var file = Editor.exists() ? Editor.ME.project.filePath.full : null;
+			LOG.add("update", "Restarting with local build "+id);
+			LOG.flushToFile();
+			if( IpcRenderer.sendSync("applyLocalBuild", id, file)!=true ) {
+				N.warning("This build changed or could not be verified. Please check again.");
+				checkForUpdate();
+			}
+		}
+
+		if( editorNeedSaving() )
+			new ui.modal.dialog.Confirm(L.t._("Save your project and restart with the new build?"), ()->{
+				var editor = Editor.ME;
+				var retries = 50;
+				function afterSave() {
+					if( Editor.ME!=editor || editor.destroyed || editor.needSaving )
+						return;
+					// The saver calls back before its queue and progress bar are disposed.
+					if( (ui.ProjectSaver.hasAny() || ui.modal.MetaProgress.exists()) && retries-- > 0 )
+						delayer.addS(afterSave, 0.1);
+					else
+						restart();
+				}
+				editor.onSave(afterSave);
+			});
+		else
+			restart();
+	}
 
 	inline function setBodyClassIf(className:String, cond:Void->Bool) {
 		if( cond() )
@@ -1026,7 +993,7 @@ class App extends dn.Process {
 	}
 
 	public function setWindowTitle(?str:String) {
-		var base = Const.APP_NAME+" "+Const.getAppVersionStr();
+		var base = Const.APP_NAME+" Fork "+Const.getAppVersionStr()+" ("+BUILD_ID+")";
 		if( str==null )
 			str = base;
 		else

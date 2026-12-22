@@ -13,23 +13,27 @@ class EditAppSettings extends ui.modal.Dialog {
 
 	function updateForm() {
 		// Init
-		loadTemplate("editAppSettings", { app: Const.APP_NAME, updateVer:App.ME.pendingUpdate==null ? null : App.ME.pendingUpdate.ver });
+		loadTemplate("editAppSettings", { app: Const.APP_NAME, build:App.BUILD_ID });
 		var jForm = jContent.find(".form");
 		jForm.off().find("*").off();
 
-		// Update available
-		if( App.ME.pendingUpdate==null )
-			jContent.find(".update").hide();
-		else {
-			jContent.find(".update").click(_->{
-				if( App.ME.pendingUpdate.github ) {
-					App.ME.checkForUpdate();
-				}
-				else
-					electron.Shell.openExternal(Const.DOWNLOAD_URL);
-				close();
-			});
-		}
+		var jUpdate = jContent.find(".update");
+		var offered = App.ME.pendingUpdate;
+		if( !App.isLinux() )
+			jUpdate.hide();
+		else if( offered!=null )
+			jUpdate.find("strong").text("Update and restart");
+		jUpdate.click(_->{
+			close();
+			if( offered!=null && offered==App.ME.pendingUpdate )
+				App.ME.installUpdate();
+			else
+				App.ME.checkForUpdate(true);
+		});
+
+		jContent.find(".manualBuilds").click(_->{
+			electron.Shell.openExternal("https://github.com/kiberptah/ldtk/actions/workflows/build.yml");
+		});
 
 		// Log button
 		jContent.find(".logPath").text( JsTools.getLogPath() );
@@ -65,18 +69,13 @@ class EditAppSettings extends ui.modal.Dialog {
 			needRestart = true;
 		}
 
-		// Auto update
-		var i = Input.linkToHtmlInput(settings.v.autoInstallUpdates, jForm.find("#autoUpdate"));
+		// Local builds
+		var i = Input.linkToHtmlInput(settings.v.checkLocalBuilds, jForm.find("#checkLocalBuilds"));
+		i.setEnabled(App.isLinux());
 		i.onChange = ()->{
+			App.ME.checkForUpdate();
 			onSettingChanged();
-			needRestart = true;
 		}
-		i.setEnabled( NT.isWindows() );
-		var jUnsupported = jForm.find("#autoUpdate").siblings(".unsupported");
-		if( NT.isWindows() )
-			jUnsupported.hide();
-		else
-			jUnsupported.show();
 
 		// Fullscreen
 		var i = Input.linkToHtmlInput(settings.v.startFullScreen, jForm.find("#startFullScreen"));

@@ -232,15 +232,6 @@ class DebugMenu extends ui.modal.ContextMenu {
 
 				#if debug
 				addAction({
-					label: L.untranslated("Emulate new update"),
-					cb: ()->{
-						App.ME.settings.v.lastKnownVersion = null;
-						App.ME.settings.save();
-						dn.js.ElectronUpdater.emulate();
-					}
-				});
-
-				addAction({
 					label: L.untranslated("Process profiling"),
 					cb: ()->{
 						dn.Process.clearProfilingTimes();

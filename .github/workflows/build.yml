@@ -1,0 +1,46 @@
+name: Build LDtk Fork on demand
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Package to build
+        type: choice
+        required: true
+        default: linux-x64
+        options:
+          - linux-x64
+          - linux-arm64
+          - win-x64
+          - mac-arm64
+          - mac-x64
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: krdlab/setup-haxe@v2
+        with:
+          haxe-version: 4.3.7
+      - run: haxe setup.hxml
+      - run: npm --prefix app ci --no-audit --no-fund
+      - run: node scripts/build.cjs --package "$TARGET"
+        env:
+          TARGET: ${{ inputs.target }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: LDtk-Fork-${{ inputs.target }}
+          path: app/redist/packages/*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

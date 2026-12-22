@@ -37,6 +37,12 @@ class MacroTools {
 	}
 	#end
 
+	public static macro function getForkBuild() {
+		haxe.macro.Context.registerModuleDependency("MacroTools","app/package.json");
+		var id : String = haxe.Json.parse(sys.io.File.getContent("app/package.json")).forkBuild;
+		return macro $v{ id==null ? "development" : id };
+	}
+
 	public static macro function getAppVersion() {
 		haxe.macro.Context.registerModuleDependency("MacroTools","app/package.json");
 		return macro $v{ getAppVersionFromPackageJson() };

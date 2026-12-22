@@ -15,7 +15,6 @@ res/.tmp
 .vscode/settings.json
 
 app/*.log
-app/package-lock.json
 app/settings
 app/redist
 app/node_modules

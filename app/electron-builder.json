@@ -1,6 +1,7 @@
 {
-	"appId": "com.deepnight.ldtk",
-	"artifactName": "${productName} ${version} installer.${ext}",
+	"appId": "io.github.kiberptah.ldtk",
+	"artifactName": "${productName}-${os}-${arch}.${ext}",
+	"publish": null,
 
 	"directories": {
 		"buildResources": "buildAssets",
@@ -41,12 +42,11 @@
 
 	"nsis": {
 		"oneClick": true,
-		"shortcutName": "LDtk"
+		"shortcutName": "LDtk Fork"
 	},
 
 	"win": {
-		"target": "nsis",
-		"publish": ["github"]
+		"target": "zip"
 	},
 
 	"mac": {}
