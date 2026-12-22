@@ -86,7 +86,7 @@ class LevelInstanceForm {
 				if( isUsingLevel(l) )
 					jWrapper.hide();
 
-			case WorldLevelMoved(_):
+			case WorldLevelsMoved(_):
 				updateLevelPropsForm();
 				updateFieldsForm();
 
@@ -209,14 +209,14 @@ class LevelInstanceForm {
 		var i = Input.linkToHtmlInput( level.worldX, jForm.find("#worldX"));
 		i.onChange = ()->{
 			onFieldChange();
-			editor.ge.emit( WorldLevelMoved(level, true, oldNeighbours) );
+			editor.ge.emit( WorldLevelsMoved([level], true, oldNeighbours) );
 		}
 		i.fixValue = v->curWorld.snapWorldGridX(v,false);
 
 		var i = Input.linkToHtmlInput( level.worldY, jForm.find("#worldY"));
 		i.onChange = ()->{
 			onFieldChange();
-			editor.ge.emit( WorldLevelMoved(level, true, oldNeighbours) );
+			editor.ge.emit( WorldLevelsMoved([level], true, oldNeighbours) );
 		}
 		i.fixValue = v->curWorld.snapWorldGridY(v,false);
 

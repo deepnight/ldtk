@@ -20,11 +20,10 @@ class WorldTool extends dn.Process {
 	var marqueeRender : h2d.Graphics;
 	var clickedSameLevel = false;
 
-	public var selectedLevels : Array<data.Level> = [];
+	public var selectedLevels(default,null) : Array<data.Level> = [];
 	var marqueeOrigin : Null<Coords>;
-	var isGroupDrag = false;
+	var draggedLevels : Array<data.Level> = [];
 	var groupDragOrigins : Null< Map<Int, {x:Int, y:Int}> >;
-	var groupInitialNeighbours : Null< Map<Int, Array<String>> >;
 
 
 	public function new() {
@@ -47,11 +46,23 @@ class WorldTool extends dn.Process {
 		marqueeRender.remove();
 	}
 
-	public function clearLevelSelection() {
-		if( selectedLevels.length>0 ) {
-			selectedLevels = [];
-			editor.worldRender.updateCurrentHighlight();
-		}
+	public function setLevelSelection(levels:Array<data.Level>) {
+		selectedLevels = levels;
+		editor.worldRender.updateCurrentHighlight();
+	}
+
+	public function resetLevelSelection() {
+		var l = editor.curLevel;
+		setLevelSelection(l!=null && l.worldDepth==editor.curWorldDepth ? [l] : []);
+	}
+
+	function selectGroup(levels:Array<data.Level>, ?active:data.Level) {
+		if( active==null && levels.length>0 )
+			active = levels.contains(editor.curLevel) ? editor.curLevel : levels[levels.length-1];
+		if( active!=null && active!=editor.curLevel )
+			editor.selectLevel(active, false, levels);
+		else
+			setLevelSelection(levels);
 	}
 
 	@:keep
@@ -188,30 +199,19 @@ class WorldTool extends dn.Process {
 			levelOriginX = clickedLevel.worldX;
 			levelOriginY = clickedLevel.worldY;
 			ev.cancel = true;
-			clickedSameLevel = editor.curLevel==clickedLevel;
-			initialNeighbours = clickedLevel.getNeighboursIids();
+			clickedSameLevel = editor.curLevel==clickedLevel && selectedLevels.length==1 && selectedLevels[0]==clickedLevel;
 
-			if( App.ME.isCtrlCmdDown() && !App.ME.isAltDown() ) {
-				// Toggle level in multi-selection
-				if( selectedLevels.contains(clickedLevel) ) {
-					selectedLevels.remove(clickedLevel);
-					// The active level is always highlighted: hand the role over to a
-					// remaining selected level so the unselected one loses its border
-					if( editor.curLevel==clickedLevel && selectedLevels.length>0 )
-						editor.selectLevel( selectedLevels[selectedLevels.length-1] );
-				}
+			if( worldMode && App.ME.isCtrlCmdDown() && !App.ME.isAltDown() ) {
+				var levels = selectedLevels.copy();
+				if( levels.remove(clickedLevel) )
+					selectGroup(levels);
 				else {
-					selectedLevels.push(clickedLevel);
-					editor.selectLevel(clickedLevel);
+					levels.push(clickedLevel);
+					selectGroup(levels, clickedLevel);
 				}
-				editor.worldRender.updateCurrentHighlight();
 			}
-			else if( !worldMode || !selectedLevels.contains(clickedLevel) ) {
-				// Pick level (discards any multi-selection)
-				selectedLevels = [clickedLevel];
+			else if( !worldMode || !selectedLevels.contains(clickedLevel) )
 				editor.selectLevel(clickedLevel);
-				editor.worldRender.updateCurrentHighlight();
-			}
 			// NOTE: in world mode, a plain click on a level already in the multi-selection is
 			// resolved on mouse-up only: dragging moves the whole group, releasing collapses
 			// the selection down to the clicked level.
@@ -227,7 +227,7 @@ class WorldTool extends dn.Process {
 		if( clickedLevel==null && marqueeOrigin!=null && worldMode ) {
 			if( origin.getPageDist(m)<=getDragThreshold() ) {
 				// Plain click on empty space
-				clearLevelSelection();
+				setLevelSelection([]);
 			}
 			else {
 				// Select all levels intersecting the marquee rectangle
@@ -236,14 +236,14 @@ class WorldTool extends dn.Process {
 				var top = M.imin(marqueeOrigin.worldY, m.worldY);
 				var bottom = M.imax(marqueeOrigin.worldY, m.worldY);
 
-				if( !App.ME.isCtrlCmdDown() || App.ME.isAltDown() )
-					selectedLevels = [];
+				var additive = App.ME.isCtrlCmdDown() && !App.ME.isAltDown();
+				var levels = additive ? selectedLevels.copy() : [];
+				var included = [for( l in levels ) l.uid => true];
 				for( l in curWorld.levels )
-					if( l.worldDepth==editor.curWorldDepth
-						&& dn.Lib.rectangleOverlaps( left, top, right-left, bottom-top, l.worldX, l.worldY, l.pxWid, l.pxHei )
-						&& !selectedLevels.contains(l) )
-						selectedLevels.push(l);
-				editor.worldRender.updateCurrentHighlight();
+					if( l.worldDepth==editor.curWorldDepth && !included.exists(l.uid)
+						&& dn.Lib.rectangleOverlaps( left, top, right-left, bottom-top, l.worldX, l.worldY, l.pxWid, l.pxHei ) )
+						levels.push(l);
+				selectGroup(levels);
 			}
 		}
 		else if( clickedLevel!=null ) {
@@ -252,12 +252,7 @@ class WorldTool extends dn.Process {
 				switch curWorld.worldLayout {
 					case Free, GridVania:
 						curWorld.applyAutoLevelIdentifiers();
-						for( l in (isGroupDrag ? selectedLevels : [clickedLevel]) ) {
-							var prevNeig = groupInitialNeighbours!=null && groupInitialNeighbours.exists(l.uid)
-								? groupInitialNeighbours.get(l.uid)
-								: initialNeighbours;
-							editor.ge.emit( WorldLevelMoved(l, true, prevNeig) );
-						}
+						editor.ge.emit( WorldLevelsMoved(draggedLevels, true, initialNeighbours) );
 
 					case LinearHorizontal:
 						var i = ui.vp.LevelSpotPicker.getLinearInsertPoint(project, curWorld, m, clickedLevel, levelOriginX);
@@ -266,7 +261,7 @@ class WorldTool extends dn.Process {
 							var toIdx = i.idx>curIdx ? i.idx-1 : i.idx;
 							curWorld.sortLevel(curIdx, toIdx);
 							curWorld.reorganizeWorld();
-							editor.ge.emit( WorldLevelMoved(clickedLevel, true, initialNeighbours) );
+							editor.ge.emit( WorldLevelsMoved(draggedLevels, true, initialNeighbours) );
 						}
 
 					case LinearVertical:
@@ -276,25 +271,17 @@ class WorldTool extends dn.Process {
 							var toIdx = i.idx>curIdx ? i.idx-1 : i.idx;
 							curWorld.sortLevel(curIdx, toIdx);
 							curWorld.reorganizeWorld();
-							editor.ge.emit( WorldLevelMoved(clickedLevel, true, initialNeighbours) );
+							editor.ge.emit( WorldLevelsMoved(draggedLevels, true, initialNeighbours) );
 						}
 				}
 
 			}
-			else if( !worldMode && getLevelAt(m.worldX, m.worldY)==clickedLevel || origin.getPageDist(m)<=getDragThreshold() ) {
-			// 	// Pick level
-			// 	editor.selectLevel(clickedLevel);
-				// Enter level on "double-click"
-				if( clickedSameLevel && !App.ME.isCtrlCmdDown() )
-					editor.setWorldMode(false);
-			// 	else if( !worldMode )
-			// 		editor.camera.scrollTo(m.worldX, m.worldY);
-
-				// Plain click on a member of the multi-selection: collapse selection to it
-				if( !App.ME.isCtrlCmdDown() && selectedLevels.length>1 && selectedLevels.contains(clickedLevel) ) {
-					selectedLevels = [clickedLevel];
-					editor.selectLevel(clickedLevel);
-					editor.worldRender.updateCurrentHighlight();
+			else if( clickedLevel.worldDepth==editor.curWorldDepth && origin.getPageDist(m)<=getDragThreshold() ) {
+				if( !App.ME.isCtrlCmdDown() ) {
+					if( clickedSameLevel )
+						editor.setWorldMode(false);
+					else if( selectedLevels.length>1 || editor.curLevel!=clickedLevel )
+						selectGroup([clickedLevel], clickedLevel);
 				}
 			}
 		}
@@ -303,10 +290,9 @@ class WorldTool extends dn.Process {
 		clickedLevel = null;
 		dragStarted = false;
 		clicked = false;
-		isGroupDrag = false;
+		draggedLevels = [];
 		marqueeOrigin = null;
 		groupDragOrigins = null;
-		groupInitialNeighbours = null;
 	}
 
 	inline function getLevelSnapDist() return App.ME.isShiftDown() || App.ME.isCtrlCmdDown() ? 0 : project.getSmartLevelGridSize() / ( editor.camera.adjustedZoom * 0.4 );
@@ -364,6 +350,11 @@ class WorldTool extends dn.Process {
 	}
 
 	public function onMouseMove(ev:hxd.Event, m:Coords) {
+		// Depth shortcuts can fire while the mouse button is held. Mouse-up still
+		// finalizes any movement already made on the old depth.
+		if( clickedLevel!=null && clickedLevel.worldDepth!=editor.curWorldDepth )
+			return;
+
 		// Marquee level selection over empty space
 		if( clicked && worldMode && clickedLevel==null && marqueeOrigin!=null && origin.getPageDist(m)>=getDragThreshold() ) {
 			ev.cancel = true;
@@ -380,7 +371,7 @@ class WorldTool extends dn.Process {
 		}
 
 		// Start dragging
-		if( clicked && worldMode && !dragStarted && origin.getPageDist(m)>=getDragThreshold() ) {
+		if( clickedLevel!=null && worldMode && !dragStarted && origin.getPageDist(m)>=getDragThreshold() ) {
 			var allow = switch curWorld.worldLayout {
 				case Free: true;
 				case GridVania: true;
@@ -389,49 +380,27 @@ class WorldTool extends dn.Process {
 			if( allow ) {
 				dragStarted = true;
 				ev.cancel = true;
-				// if( clickedLevel!=null )
-				// 	editor.selectLevel(clickedLevel);
-
-				isGroupDrag = clickedLevel!=null
-					&& selectedLevels.length>1
-					&& selectedLevels.contains(clickedLevel)
-					&& ( switch curWorld.worldLayout {
-						case Free, GridVania: true;
-						case LinearHorizontal, LinearVertical: false;
-					} );
-
-				if( clickedLevel!=null && App.ME.isAltDown() && App.ME.isCtrlCmdDown() ) {
-					if( isGroupDrag ) {
-						// Duplicate all selected levels, the copies become the dragged selection
-						var oldClicked = clickedLevel;
-						var copies = [];
-						for( l in selectedLevels ) {
-							var copy = curWorld.duplicateLevel(l);
-							editor.ge.emit( LevelAdded(copy) );
-							copies.push(copy);
-							if( l==oldClicked )
-								clickedLevel = copy;
-						}
-						selectedLevels = copies;
-					}
-					else {
-						var copy = curWorld.duplicateLevel(clickedLevel);
+				var group = switch curWorld.worldLayout {
+					case Free, GridVania: selectedLevels.contains(clickedLevel);
+					case LinearHorizontal, LinearVertical: false;
+				}
+				// Freeze the set for this gesture, including its final cache invalidation.
+				draggedLevels = group ? selectedLevels.copy() : [clickedLevel];
+				if( App.ME.isAltDown() && App.ME.isCtrlCmdDown() ) {
+					var anchor = draggedLevels.indexOf(clickedLevel);
+					draggedLevels = curWorld.duplicateLevels(draggedLevels);
+					for( copy in draggedLevels )
 						editor.ge.emit( LevelAdded(copy) );
-						clickedLevel = copy;
-					}
-					editor.selectLevel(clickedLevel);
+					clickedLevel = draggedLevels[anchor];
+					selectGroup(draggedLevels.copy(), clickedLevel);
 				}
 
-				// Store pre-drag positions and neighbours of all dragged levels
-				if( clickedLevel!=null ) {
-					groupDragOrigins = new Map();
-					groupInitialNeighbours = new Map();
-					for( l in (isGroupDrag ? selectedLevels : [clickedLevel]) ) {
-						if( isGroupDrag && !curWorld.levels.contains(l) )
-							continue;
-						groupDragOrigins.set( l.uid, { x:l.worldX, y:l.worldY } );
-						groupInitialNeighbours.set( l.uid, l.getNeighboursIids() );
-					}
+				groupDragOrigins = new Map();
+				initialNeighbours = [];
+				for( l in draggedLevels ) {
+					groupDragOrigins.set(l.uid, { x:l.worldX, y:l.worldY });
+					for( iid in l.getNeighboursIids() )
+						initialNeighbours.push(iid);
 				}
 			}
 		}
@@ -455,8 +424,6 @@ class WorldTool extends dn.Process {
 				case LinearHorizontal: false;
 				case LinearVertical: true;
 			}
-			var initialX = clickedLevel.worldX;
-			var initialY = clickedLevel.worldY;
 			if( allowX )
 				clickedLevel.worldX = levelOriginX + ( m.worldX - origin.worldX );
 			else
@@ -478,7 +445,7 @@ class WorldTool extends dn.Process {
 
 					// Snap to other levels (ignoring members of the dragged group)
 					for(l in curWorld.levels) {
-						if( l==clickedLevel || isGroupDrag && selectedLevels.contains(l) )
+						if( groupDragOrigins.exists(l.uid) )
 							continue;
 
 						if( clickedLevel.getBoundsDist(l) > getLevelSnapDist() )
@@ -532,11 +499,11 @@ class WorldTool extends dn.Process {
 
 			// Move the rest of the group along with the anchor level.
 			// Only the anchor snaps to grid/levels, followers inherit its delta.
-			if( isGroupDrag ) {
+			if( draggedLevels.length>1 ) {
 				var dx = clickedLevel.worldX - levelOriginX;
 				var dy = clickedLevel.worldY - levelOriginY;
-				for( l in selectedLevels ) {
-					if( l==clickedLevel || !groupDragOrigins.exists(l.uid) )
+				for( l in draggedLevels ) {
+					if( l==clickedLevel )
 						continue;
 					var o = groupDragOrigins.get(l.uid);
 					l.worldX = o.x + dx;
@@ -545,8 +512,7 @@ class WorldTool extends dn.Process {
 			}
 
 			// Refresh render
-			for( l in (isGroupDrag ? selectedLevels : [clickedLevel]) )
-				editor.ge.emit( WorldLevelMoved(l, false, null) );
+			editor.ge.emit( WorldLevelsMoved(draggedLevels, false, null) );
 			App.ME.requestCpu();
 			ev.cancel = true;
 		}

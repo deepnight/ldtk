@@ -76,7 +76,7 @@ class LayerRender {
 		var sx = M.hasBit(tileInf.flips, 0) ? -1 : 1;
 		var sy = M.hasBit(tileInf.flips, 1) ? -1 : 1;
 		var tx = (cx + li.def.tilePivotX + (sx<0?1:0)) * li.def.gridSize + li.pxTotalOffsetX;
-		var ty = (cy + li.def.tilePivotX + (sy<0?1:0)) * li.def.gridSize + li.pxTotalOffsetY;
+		var ty = (cy + li.def.tilePivotY + (sy<0?1:0)) * li.def.gridSize + li.pxTotalOffsetY;
 		tg.addTransform(tx, ty, sx, sy, 0, t);
 	}
 

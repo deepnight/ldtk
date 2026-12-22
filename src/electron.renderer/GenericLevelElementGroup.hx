@@ -276,8 +276,9 @@ class GenericLevelElementGroup {
 					var core = display.EntityRender.renderCore(ei);
 					ghost.addChild(core.wrapper);
 					core.wrapper.alpha = 0.5;
-					core.wrapper.x = li.pxParallaxX + ei.x - bounds.left;
-					core.wrapper.y = li.pxParallaxY + ei.y - bounds.top;
+					core.wrapper.setScale(li.def.getScale());
+					core.wrapper.x = li.pxParallaxX + ei.x*li.def.getScale() - bounds.left;
+					core.wrapper.y = li.pxParallaxY + ei.y*li.def.getScale() - bounds.top;
 
 				case PointField(li, ei, fi, arrayIdx):
 					var pt = fi.getPointGrid(arrayIdx);
@@ -304,16 +305,37 @@ class GenericLevelElementGroup {
 		return ghost;
 	}
 
-	function getDeltaX(origin:Coords, now:Coords) {
-		return snapToGrid()
-			? ( now.cx - origin.cx ) * getSmartSnapGrid()
-			: now.levelX - origin.levelX;
-	}
+	// Preview and commit share one translation. Mixed selections must stay on
+	// cell boundaries, while an entity-only selection snaps just its anchor.
+	function getMoveDelta(origin:Coords, now:Coords) : { x:Float, y:Float } {
+		var grid = getSmartSnapGrid();
+		var dx = (now.cx-origin.cx)*grid;
+		var dy = (now.cy-origin.cy)*grid;
+		var anchor : data.inst.EntityInstance = null;
+		var x = origin.levelX;
+		var y = origin.levelY;
+		for( ge in elements )
+			switch ge {
+				case null:
+				case GridCell(_), PointField(_): return { x:dx, y:dy };
+				case Entity(li, ei):
+					if( anchor==null || ei.isOver(Std.int((x-li.pxParallaxX)/li.def.getScale()), Std.int((y-li.pxParallaxY)/li.def.getScale())) )
+						anchor = ei;
+			}
 
-	function getDeltaY(origin:Coords, now:Coords) {
-		return snapToGrid()
-			? ( now.cy - origin.cy ) * getSmartSnapGrid()
-			: now.levelY - origin.levelY;
+		if( !App.ME.settings.v.grid )
+			return { x:now.levelX-origin.levelX, y:now.levelY-origin.levelY };
+		if( anchor!=null ) {
+			var scale = anchor._li.def.getScale();
+			var g = anchor._li.def.gridSize;
+			inline function snap(position:Int, pivot:Float, delta:Float) {
+				var cell = M.round((position+delta/scale)/g - pivot);
+				return (M.round((cell+pivot)*g)-position)*scale;
+			}
+			dx = snap(anchor.x, anchor.def.pivotX, dx);
+			dy = snap(anchor.y, anchor.def.pivotY, dy);
+		}
+		return { x:dx, y:dy };
 	}
 
 	public function getSmartRelativeLayerInstance() : Null<data.inst.LayerInstance> {
@@ -405,13 +427,10 @@ class GenericLevelElementGroup {
 
 		selectRender.visible = false;
 
-		var offX = bounds.left - origin.levelX;
-		var offY = bounds.top - origin.levelY;
-
+		var delta = getMoveDelta(origin, now);
 		ghost.visible = true;
-		ghost.x = offX + origin.levelX + getDeltaX(origin,now);
-		ghost.y = offY + origin.levelY + getDeltaY(origin,now);
-
+		ghost.x = bounds.left + delta.x;
+		ghost.y = bounds.top + delta.y;
 
 		// Movement arrow
 		var onlyMovingPoints = true;
@@ -598,18 +617,6 @@ class GenericLevelElementGroup {
 	}
 
 
-	function snapToGrid() {
-		// Grid cells and points can only be moved in grid increments, entities follow the Grid option
-		for(ge in elements)
-			switch ge {
-				case null:
-				case GridCell(_), PointField(_): return true;
-				case Entity(_):
-			}
-		return App.ME.settings.v.grid;
-	}
-
-
 	/**
 		Move or duplicate the selection
 	**/
@@ -620,6 +627,7 @@ class GenericLevelElementGroup {
 		var rel = getSmartRelativeLayerInstance();
 		origin = origin.cloneRelativeToLayer(rel);
 		to = to.cloneRelativeToLayer(rel);
+		var delta = getMoveDelta(origin, to);
 
 		invalidateBounds();
 		invalidateSelectRender();
@@ -631,10 +639,10 @@ class GenericLevelElementGroup {
 		// Clear arrival to emulate "empty cell selection" mode
 		if( originalRects.length>0 ) {
 			for(r in originalRects) {
-				r.leftPx += getDeltaX(origin,to);
-				r.rightPx += getDeltaX(origin,to);
-				r.topPx += getDeltaY(origin,to);
-				r.bottomPx += getDeltaY(origin,to);
+				r.leftPx += delta.x;
+				r.rightPx += delta.x;
+				r.topPx += delta.y;
+				r.bottomPx += delta.y;
 			}
 
 			var layers = App.ME.settings.v.singleLayerMode
@@ -714,14 +722,8 @@ class GenericLevelElementGroup {
 					}
 
 					// Apply movement
-					ei.x += Std.int( getDeltaX(origin, to) );
-					ei.y += Std.int( getDeltaY(origin, to) );
-					if( App.ME.settings.v.grid ) {
-						// Snap to grid honoring the entity pivot, like the placement preview
-						var g = li.def.scaledGridSize;
-						ei.x = M.round( ( M.round( (ei.x - ei.def.pivotX*g) / g ) + ei.def.pivotX ) * g );
-						ei.y = M.round( ( M.round( (ei.y - ei.def.pivotY*g) / g ) + ei.def.pivotY ) * g );
-					}
+					ei.x += M.round(delta.x / li.def.getScale());
+					ei.y += M.round(delta.y / li.def.getScale());
 					changedLayers.set(li,li);
 
 					// Out of bounds
@@ -746,8 +748,8 @@ class GenericLevelElementGroup {
 
 					// Remap points
 					if( isCopy ) {
-						var dcx = Std.int( getDeltaX(origin,to) / li.def.scaledGridSize );
-						var dcy = Std.int( getDeltaY(origin,to) / li.def.scaledGridSize );
+						var dcx = Std.int( delta.x / li.def.scaledGridSize );
+						var dcy = Std.int( delta.y / li.def.scaledGridSize );
 
 						for(fi in ei.getFieldInstancesOfType(F_Point))
 						for( i in 0...fi.getArrayLength() ) {
@@ -812,8 +814,8 @@ class GenericLevelElementGroup {
 						}
 
 						// Move point
-						pt.cx += Std.int( getDeltaX(origin, to) / li.def.scaledGridSize );
-						pt.cy += Std.int( getDeltaY(origin, to) / li.def.scaledGridSize );
+						pt.cx += Std.int( delta.x / li.def.scaledGridSize );
+						pt.cy += Std.int( delta.y / li.def.scaledGridSize );
 
 						if( li.isValid(pt.cx,pt.cy) )
 							fi.parseValue(arrayIdx, pt.cx+Const.POINT_SEPARATOR+pt.cy);

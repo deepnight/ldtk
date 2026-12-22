@@ -307,13 +307,20 @@ class Project {
 		p.backupRelPath = json.backupRelPath;
 		p.pngFilePattern = json.pngFilePattern;
 		p.tutorialDesc = JsonTools.unescapeString(json.tutorialDesc);
-		p.customCommands = JsonTools.readArray(json.customCommands, []).map( (cmdJson:Dynamic)->{
+		// Older fork files stored the restriction directly on each command.
+		function readCommand(cmd:Dynamic) : data.DataTypes.CustomCommand {
 			return {
-				command: JsonTools.unescapeString(cmdJson.command),
-				when: JsonTools.readEnum(ldtk.Json.CustomCommandTrigger, cmdJson.when, false, Manual),
-				os: JsonTools.readEnum(data.DataTypes.CustomCommandOs, cmdJson.os, false, All),
+				command: JsonTools.unescapeString(cmd.command),
+				when: JsonTools.readEnum(ldtk.Json.CustomCommandTrigger, cmd.when, false, Manual),
+				os: cmd.os==null ? All : JsonTools.readEnum(data.DataTypes.CustomCommandOs, cmd.os, false),
 			}
-		});
+		}
+		p.customCommands = JsonTools.readArray(json.customCommands, []).map(readCommand);
+		for( cmd in JsonTools.readArray((cast json).osRestrictedCommands, []) ) {
+			if( cmd.os==null )
+				throw "Missing OS on restricted command";
+			p.customCommands.insert(cmd.index, readCommand(cmd));
+		}
 
 		p.levelNamePattern = JsonTools.readString(json.levelNamePattern, Project.DEFAULT_LEVEL_NAME_PATTERN );
 		if( p.levelNamePattern=="Level_%idx" )
@@ -664,11 +671,7 @@ class Project {
 			backupRelPath: backupRelPath,
 			levelNamePattern: levelNamePattern,
 			tutorialDesc : JsonTools.escapeString(tutorialDesc),
-			customCommands: cast customCommands.map(cmd->{ // cast: `os` isn't part of the official ldtk.Json.CustomCommand
-				command: JsonTools.escapeString(cmd.command),
-				when: JsonTools.writeEnum(cmd.when, false),
-				os: JsonTools.writeEnum(cmd.os, false),
-			}),
+			customCommands: [],
 
 			flags: {
 				var all = [];
@@ -697,6 +700,20 @@ class Project {
 			// 	jsonToc;
 			// },
 		}
+
+		// The schema allows extensions at the root only. Keep restricted commands
+		// out of the standard list so other editors cannot run them unconditionally.
+		var restricted = [];
+		for( index => cmd in customCommands ) {
+			var command = JsonTools.escapeString(cmd.command);
+			var when = JsonTools.writeEnum(cmd.when, false);
+			if( cmd.os==All || cmd.os==null )
+				json.customCommands.push({ command:command, when:when });
+			else
+				restricted.push({ index:index, command:command, when:when, os:JsonTools.writeEnum(cmd.os, false) });
+		}
+		if( restricted.length>0 )
+			Reflect.setField(json, "osRestrictedCommands", restricted);
 
 		return json;
 	}

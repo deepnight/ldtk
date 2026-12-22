@@ -170,11 +170,12 @@ class WorldRender extends dn.Process {
 			case GridChanged(active):
 				renderGrids();
 
-			case WorldLevelMoved(l,isFinal, prevNeig):
+			case WorldLevelsMoved(levels,isFinal, _):
 				updateLayout();
 				updateCurrentHighlight();
 				invalidateAllLevelIdentifiers();
-				refreshWorldLevelRect(l);
+				for( l in levels )
+					refreshWorldLevelRect(l);
 				if( isFinal ) {
 					switch curWorld.worldLayout {
 						case Free, GridVania:
@@ -653,11 +654,7 @@ class WorldRender extends dn.Process {
 	}
 
 	public function updateCurrentHighlight() {
-		final l = editor.curLevel; // could be null transiently (eg. during LevelRemoved events)
-		var extraSelection = editor.worldTool==null
-			? []
-			: editor.worldTool.selectedLevels.filter( sl->sl!=l && sl.worldDepth==editor.curWorldDepth );
-		currentHighlight.visible = editor.worldMode && ( l!=null && l.worldDepth==editor.curWorldDepth || extraSelection.length>0 );
+		currentHighlight.visible = editor.worldMode && editor.worldTool!=null && editor.worldTool.selectedLevels.length>0;
 		if( !currentHighlight.visible )
 			return;
 
@@ -665,10 +662,9 @@ class WorldRender extends dn.Process {
 		final thick = settings.v.showDetails ? 4 : 1;
 		currentHighlight.lineStyle(thick/camera.adjustedZoom, 0xffcc00);
 		var p = thick*0.5 / camera.adjustedZoom;
-		if( l!=null && l.worldDepth==editor.curWorldDepth )
-			currentHighlight.drawRect(l.worldX-p, l.worldY-p, l.pxWid+p*2, l.pxHei+p*2);
-		for( sl in extraSelection )
-			currentHighlight.drawRect(sl.worldX-p, sl.worldY-p, sl.pxWid+p*2, sl.pxHei+p*2);
+		for( l in editor.worldTool.selectedLevels )
+			if( l.worldDepth==editor.curWorldDepth )
+				currentHighlight.drawRect(l.worldX-p, l.worldY-p, l.pxWid+p*2, l.pxHei+p*2);
 	}
 
 
@@ -828,184 +824,7 @@ class WorldRender extends dn.Process {
 		// Bg image
 		l.createBgTiledTexture(wl.bgWrapper);
 
-		// Per-coord limit
-		var doneCoords = new Map();
-		inline function markCoordAsDone(li:data.inst.LayerInstance, cx:Int, cy:Int) {
-			if( !doneCoords.exists(li.def.gridSize) )
-				doneCoords.set(li.def.gridSize, new Map());
-			doneCoords.get(li.def.gridSize).set( li.coordId(cx,cy), true);
-		}
-		inline function isCoordDone(li:data.inst.LayerInstance, cx:Int, cy:Int) {
-			return doneCoords.exists(li.def.gridSize) && doneCoords.get(li.def.gridSize).exists( li.coordId(cx,cy) );
-		}
-
-		// Edge tiles render
-		if( settings.v.nearbyTilesRenderingDist>0 && !editor.worldMode && l.touches(editor.curLevel) ) {
-			var edgeDistPx = settings.getNearbyTilesRenderingDistPx();
-			l.iterateLayerInstancesBottomToTop( (li)->{
-				switch li.def.type {
-					case IntGrid:
-						if( !li.def.isAutoLayer() )
-							return;
-
-					case Entities:
-						return;
-
-					case Tiles:
-					case AutoLayer:
-				}
-
-				var td = li.getTilesetDef();
-				if( td==null || !td.isAtlasLoaded() )
-					return;
-
-				var edgeTg = new h2d.TileGroup(td.getAtlasTile(), wl.render);
-				if( wl.edgeLayers==null )
-					wl.edgeLayers = new Map();
-				wl.edgeLayers.set(li.layerDefUid, edgeTg);
-				// NOTE: layer offsets is already included in tiles render methods
-
-				if( li.def.isAutoLayer() && li.autoTilesCache!=null ) {
-					// Auto layer
-					li.def.iterateActiveRulesInDisplayOrder( li, (r)->{
-						if( li.autoTilesCache.exists( r.uid ) ) {
-							for( allTiles in li.autoTilesCache.get( r.uid ) )
-							for( tileInfos in allTiles ) {
-								if( editor.curLevel.otherLevelCoordInBounds(l, tileInfos.x, tileInfos.y, edgeDistPx) ) {
-									markCoordAsDone(li, Std.int(tileInfos.x/li.def.gridSize), Std.int(tileInfos.y/li.def.gridSize));
-									LayerRender.renderAutoTileInfos(li, td, tileInfos, edgeTg);
-								}
-							}
-						}
-					});
-				}
-				else if( li.def.type==Tiles ) {
-					// Classic tiles
-					for(cy in 0...li.cHei)
-					for(cx in 0...li.cWid) {
-						if( editor.curLevel.otherLevelCoordInBounds(l, cx*li.def.gridSize, cy*li.def.gridSize, edgeDistPx) ) {
-							markCoordAsDone(li,cx,cy);
-							for( tileInf in li.getGridTileStack(cx,cy) )
-								LayerRender.renderGridTile(li, td, tileInf, cx,cy, edgeTg);
-						}
-					}
-				}
-			} );
-
-			updateEdgeLayersOpacity();
-		}
-
-		if( settings.v.simplifiedRenderInWorldView ) {
-			// Default simplified renders
-			final alphaThreshold = settings.v.simplifiedRenderAlphaThreshold;
-			l.iterateLayerInstancesTopToBottom( li->{
-				if( li.def.type==Entities || !li.def.renderInWorldView )
-					return;
-
-				if( li.def.isAutoLayer() && li.autoTilesCache==null ) {
-					App.LOG.error("missing autoTilesCache in "+li);
-					return;
-				}
-
-				var pixelGrid = new dn.heaps.PixelGrid(li.def.gridSize, li.cWid, li.cHei);
-				wl.render.addChildAt(pixelGrid,0);
-				pixelGrid.x = li.pxTotalOffsetX;
-				pixelGrid.y = li.pxTotalOffsetY;
-
-				// IntGrid/AutoLayer
-				if( li.def.type==IntGrid && !li.def.isAutoLayer() ) {
-					// Pure intGrid
-					for(cy in 0...li.cHei)
-					for(cx in 0...li.cWid) {
-						if( !isCoordDone(li,cx,cy) && li.hasAnyGridValue(cx,cy) ) {
-							markCoordAsDone(li, cx,cy);
-							pixelGrid.setPixel(cx,cy, li.getIntGridColorAt(cx,cy) );
-						}
-					}
-				}
-				else {
-					// Tiles base layer (autolayer or tiles)
-					var td = li.getTilesetDef();
-					if( td==null || !td.isAtlasLoaded() )
-						return;
-
-					if( li.def.isAutoLayer() ) {
-						// Auto layer
-						var c : dn.Col = 0x0;
-						var cx = 0;
-						var cy = 0;
-						li.def.iterateActiveRulesInDisplayOrder( li, (r)->{
-							if( li.autoTilesCache.exists( r.uid ) ) {
-								for( allTiles in li.autoTilesCache.get( r.uid ).keyValueIterator() )
-								for( tileInfos in allTiles.value ) {
-									cx = Std.int( tileInfos.x / li.def.gridSize );
-									cy = Std.int( tileInfos.y / li.def.gridSize );
-									if( !isCoordDone(li,cx,cy) ) {
-										c = td.getAverageTileColor(tileInfos.tid);
-										if( c.af>=alphaThreshold ) {
-											markCoordAsDone(li,cx,cy);
-											pixelGrid.setPixel24(cx,cy, c);
-										}
-									}
-								}
-							}
-						});
-					}
-					else if( li.def.type==Tiles ) {
-						// Classic tiles
-						var c : dn.Col = 0x0;
-						for(cy in 0...li.cHei)
-						for(cx in 0...li.cWid)
-							if( !isCoordDone(li,cx,cy) && li.hasAnyGridTile(cx,cy) ) {
-								c = td.getAverageTileColor( li.getTopMostGridTile(cx,cy).tileId );
-								if( c.af>=alphaThreshold ) {
-									markCoordAsDone(li, cx,cy);
-									pixelGrid.setPixel(cx,cy, c.withoutAlpha());
-								}
-							}
-					}
-				}
-			});
-		}
-		else {
-			// Full resolution tiles render
-			l.iterateLayerInstancesTopToBottom( li->{
-				if( li.def.type==Entities || !li.def.renderInWorldView )
-					return;
-
-				if( li.def.isAutoLayer() && li.autoTilesCache==null ) {
-					App.LOG.error("missing autoTilesCache in "+li);
-					return;
-				}
-
-				var td = li.getTilesetDef();
-				if( td==null || !td.isAtlasLoaded() )
-					return;
-
-				var tg = new h2d.TileGroup( td.getAtlasTile() );
-				wl.render.addChildAt(tg,0);
-				tg.x = li.pxTotalOffsetX;
-				tg.y = li.pxTotalOffsetY;
-
-				if( li.def.isAutoLayer() ) {
-					// Auto layer
-					li.def.iterateActiveRulesInDisplayOrder( li, (r)->{
-						if( li.autoTilesCache.exists( r.uid ) ) {
-							for( allTiles in li.autoTilesCache.get( r.uid ) )
-							for( tileInfos in allTiles )
-								LayerRender.renderAutoTileInfos(li, td, tileInfos, tg);
-						}
-					});
-				}
-				else if( li.def.type==Tiles ) {
-					// Classic tiles
-					for(cy in 0...li.cHei)
-					for(cx in 0...li.cWid)
-						for( tileInf in li.getGridTileStack(cx,cy) )
-							LayerRender.renderGridTile(li, td, tileInf, cx,cy, tg);
-				}
-			});
-		}
+		renderWorldLayers(l, wl);
 
 		// Custom tile render override
 		var t = l.getWorldTileFromFields();
@@ -1022,6 +841,162 @@ class WorldRender extends dn.Process {
 		invalidateLevelIdentifier(l);
 	}
 
+
+	function renderWorldLayers(l:data.Level, wl:WorldLevelRender) {
+		// Per-coord limit
+		var doneCoords = new Map();
+		inline function markCoordAsDone(li:data.inst.LayerInstance, cx:Int, cy:Int) {
+			if( !doneCoords.exists(li.def.gridSize) )
+				doneCoords.set(li.def.gridSize, new Map());
+			doneCoords.get(li.def.gridSize).set( li.coordId(cx,cy), true);
+		}
+		inline function isCoordDone(li:data.inst.LayerInstance, cx:Int, cy:Int) {
+			return doneCoords.exists(li.def.gridSize) && doneCoords.get(li.def.gridSize).exists( li.coordId(cx,cy) );
+		}
+
+		final simplified = settings.v.simplifiedRenderInWorldView;
+		final edges = settings.v.nearbyTilesRenderingDist>0 && !editor.worldMode && l.touches(editor.curLevel);
+		final edgeDistPx = settings.getNearbyTilesRenderingDistPx();
+
+		function renderIntGrid(li:data.inst.LayerInstance) {
+			var grid = new dn.heaps.PixelGrid(li.def.gridSize, li.cWid, li.cHei);
+			if( simplified )
+				wl.render.addChildAt(grid,0);
+			else
+				wl.render.addChild(grid);
+			grid.x = li.pxTotalOffsetX;
+			grid.y = li.pxTotalOffsetY;
+			for(cy in 0...li.cHei)
+			for(cx in 0...li.cWid)
+				if( li.hasAnyGridValue(cx,cy) && ( !simplified || !isCoordDone(li,cx,cy) ) ) {
+					if( simplified )
+						markCoordAsDone(li,cx,cy);
+					grid.setPixel(cx,cy, li.getIntGridColorAt(cx,cy));
+				}
+		}
+
+		// Route each tile to one group. Only the nearby group tracks active-layer opacity.
+		if( edges || !simplified )
+			l.iterateLayerInstancesBottomToTop( li->{
+				var full = !simplified && li.def.renderInWorldView;
+				if( li.def.type==Entities || !edges && !full )
+					return;
+				if( li.def.type==IntGrid && !li.def.isAutoLayer() ) {
+					if( full )
+						renderIntGrid(li);
+					return;
+				}
+
+				var td = li.getTilesetDef();
+				if( td==null || !td.isAtlasLoaded() )
+					return;
+
+				// LayerRender already includes the layer offsets in both tile transforms.
+				var tiles = full ? new h2d.TileGroup(td.getAtlasTile(), wl.render) : null;
+				var nearby = edges ? new h2d.TileGroup(td.getAtlasTile(), wl.render) : null;
+				if( edges ) {
+					if( wl.edgeLayers==null )
+						wl.edgeLayers = new Map();
+					wl.edgeLayers.set(li.layerDefUid, nearby);
+				}
+				inline function target(x:Int, y:Int) {
+					if( edges && editor.curLevel.otherLevelCoordInBounds(l, x+li.pxTotalOffsetX, y+li.pxTotalOffsetY, edgeDistPx) ) {
+						if( simplified )
+							markCoordAsDone(li, Std.int(x/li.def.gridSize), Std.int(y/li.def.gridSize));
+						return nearby;
+					}
+					return tiles;
+				}
+
+				if( li.def.isAutoLayer() ) {
+					if( li.autoTilesCache==null )
+						return;
+					li.def.iterateActiveRulesInDisplayOrder( li, r->{
+						if( li.autoTilesCache.exists(r.uid) )
+							for( stack in li.autoTilesCache.get(r.uid) )
+							for( tile in stack ) {
+								var tg = target(tile.x, tile.y);
+								if( tg!=null )
+									LayerRender.renderAutoTileInfos(li, td, tile, tg);
+							}
+					});
+				}
+				else if( li.def.type==Tiles ) {
+					for(cy in 0...li.cHei)
+					for(cx in 0...li.cWid) {
+						var tg = target(cx*li.def.gridSize, cy*li.def.gridSize);
+						if( tg!=null )
+							for( tile in li.getGridTileStack(cx,cy) )
+								LayerRender.renderGridTile(li, td, tile, cx,cy, tg);
+					}
+				}
+			});
+		if( edges )
+			updateEdgeLayersOpacity();
+
+		if( simplified ) {
+			// Default simplified renders
+			final alphaThreshold = settings.v.simplifiedRenderAlphaThreshold;
+			l.iterateLayerInstancesTopToBottom( li->{
+				if( li.def.type==Entities || !li.def.renderInWorldView )
+					return;
+
+				if( li.def.isAutoLayer() && li.autoTilesCache==null ) {
+					App.LOG.error("missing autoTilesCache in "+li);
+					return;
+				}
+
+				if( li.def.type==IntGrid && !li.def.isAutoLayer() ) {
+					renderIntGrid(li);
+					return;
+				}
+				var td = li.getTilesetDef();
+				if( td==null || !td.isAtlasLoaded() )
+					return;
+
+				var pixelGrid = new dn.heaps.PixelGrid(li.def.gridSize, li.cWid, li.cHei);
+				wl.render.addChildAt(pixelGrid,0);
+				pixelGrid.x = li.pxTotalOffsetX;
+				pixelGrid.y = li.pxTotalOffsetY;
+
+				if( li.def.isAutoLayer() ) {
+					// Auto layer
+					var c : dn.Col = 0x0;
+					var cx = 0;
+					var cy = 0;
+					li.def.iterateActiveRulesInDisplayOrder( li, (r)->{
+						if( li.autoTilesCache.exists( r.uid ) ) {
+							for( allTiles in li.autoTilesCache.get( r.uid ).keyValueIterator() )
+							for( tileInfos in allTiles.value ) {
+								cx = Std.int( tileInfos.x / li.def.gridSize );
+								cy = Std.int( tileInfos.y / li.def.gridSize );
+								if( !isCoordDone(li,cx,cy) ) {
+									c = td.getAverageTileColor(tileInfos.tid);
+									if( c.af>=alphaThreshold ) {
+										markCoordAsDone(li,cx,cy);
+										pixelGrid.setPixel24(cx,cy, c);
+									}
+								}
+							}
+						}
+					});
+				}
+				else if( li.def.type==Tiles ) {
+					// Classic tiles
+					var c : dn.Col = 0x0;
+					for(cy in 0...li.cHei)
+					for(cx in 0...li.cWid)
+						if( !isCoordDone(li,cx,cy) && li.hasAnyGridTile(cx,cy) ) {
+							c = td.getAverageTileColor( li.getTopMostGridTile(cx,cy).tileId );
+							if( c.af>=alphaThreshold ) {
+								markCoordAsDone(li, cx,cy);
+								pixelGrid.setPixel(cx,cy, c.withoutAlpha());
+							}
+						}
+				}
+			});
+		}
+	}
 
 	function updateEdgeLayersOpacity() {
 		// Update edge layers opacity based on active one

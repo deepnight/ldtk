@@ -136,61 +136,57 @@ class World {
 	}
 
 	public function duplicateLevel(l:data.Level) {
-		var copy : data.Level = Level.fromJson( _project, this, l.toJson(true), false );
+		return duplicateLevels([l])[0];
+	}
 
-		// Remap IDs
-		copy.iid = _project.generateUniqueId_UUID();
-		copy.uid = _project.generateUniqueId_int();
-		for(li in copy.layerInstances)
-			li.levelId = copy.uid;
-
-		// Init IIDs
-		var remaps = new Map();
-		inline function _remap(iid:String) : String {
-			var newIid = _project.generateUniqueId_UUID();
-			remaps.set(iid, newIid);
-			return newIid;
-		}
-		for(li in copy.layerInstances) {
-			li.iid = _remap(li.iid);
-			for( ei in li.entityInstances ) {
-				ei.iid = _remap(ei.iid);
-				_project.registerEntityInstance(ei);
+	public function duplicateLevels(sources:Array<Level>) : Array<Level> {
+		var copies = [];
+		var entityIids = new Map<String,String>();
+		for( source in sources ) {
+			var copy = Level.fromJson(_project, this, source.toJson(true), false);
+			copy.invalidateJsonCache();
+			copy.iid = _project.generateUniqueId_UUID();
+			copy.uid = _project.generateUniqueId_int();
+			for( li in copy.layerInstances ) {
+				li.levelId = copy.uid;
+				li.iid = _project.generateUniqueId_UUID();
+				for( ei in li.entityInstances ) {
+					var iid = _project.generateUniqueId_UUID();
+					entityIids.set(ei.iid, iid);
+					ei.iid = iid;
+				}
 			}
+			copy.identifier = _project.fixUniqueIdStr(source.identifier, id->_project.isLevelIdentifierUnique(id));
+			levels.insert(levels.indexOf(source)+1, copy);
+			copies.push(copy);
 		}
 
-		// Remap IID references in fields
-		for(li in copy.layerInstances)
-		for(ei in li.entityInstances)
-		for(fi in ei.fieldInstances) {
-			switch fi.def.type {
-				case F_EntityRef:
-					var i = 0;
-					while( i<fi.getArrayLength() ) {
-						var oldIid = fi.getEntityRefIid(i);
-						if( remaps.exists(oldIid) ) {
-							var tei = _project.getEntityInstanceByIid( remaps.get(oldIid) );
-							fi.setEntityRefTo(i, ei, tei);
-							i++;
-						}
-						else {
-							var tei = fi.getEntityRefInstance(i);
-							if( tei!=null && tei._li.levelId != copy.uid )
-								fi.removeArrayValue(i);
-							else
-								i++;
-						}
-					}
-				case _:
+		// Resolve references only after every target has an IID. Registering the
+		// copies afterwards builds reverse references without touching originals.
+		for( copy in copies )
+		for( li in copy.layerInstances )
+		for( ei in li.entityInstances ) {
+			for( fi in ei.fieldInstances ) {
+				if( fi.def.type!=F_EntityRef )
+					continue;
+				var i = fi.getArrayLength();
+				while( i>0 ) {
+					i--;
+					var old = fi.getEntityRefIid(i);
+					if( old==null )
+						continue;
+					var target = entityIids.get(old);
+					// As for single-level duplication, drop links outside the copy.
+					if( target==null && fi.def.isArray )
+						fi.removeArrayValue(i);
+					else
+						fi.parseValue(i, target);
+				}
 			}
+			_project.registerEntityInstance(ei);
 		}
-
-		// Pick unique identifier
-		copy.identifier = _project.fixUniqueIdStr(l.identifier, (id)->_project.isLevelIdentifierUnique(id));
-
-		levels.insert( dn.Lib.getArrayIndex(l,levels)+1, copy );
 		tidy(_project);
-		return copy;
+		return copies;
 	}
 
 	public inline function getLowestLevelDepth() {
